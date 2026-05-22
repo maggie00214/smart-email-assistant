@@ -1,0 +1,245 @@
+{
+  "name": "Smart Email Assistant - Gemini Edition",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "readStatus": "unread"
+        },
+        "options": {}
+      },
+      "id": "a1000001-0000-0000-0000-000000000001",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1,
+      "position": [200, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CRED_ID",
+          "name": "Gmail account"
+        }
+      },
+      "notes": "每分鐘輪詢未讀郵件"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={{$env.GEMINI_API_KEY}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"system_instruction\": \"你是 Email 分類助手。將 Email 分類為：客訴/詢問/業務/垃圾信。只回覆一個 JSON，不要任何其他文字：{\\\"category\\\":\\\"客訴|詢問|業務|垃圾信\\\",\\\"priority\\\":\\\"高|中|低\\\",\\\"summary\\\":\\\"摘要\\\",\\\"sentiment\\\":\\\"正面|中性|負面\\\"}\",\n  \"contents\": [\n    {\n      \"role\": \"user\",\n      \"parts\": [\n        {\n          \"text\": \"寄件者：{{ $json.from.value[0].address }}\\n主旨：{{ $json.subject }}\\n內文：{{ $json.text }}\"\n        }\n      ]\n    }\n  ],\n  \"generationConfig\": {\n    \"maxOutputTokens\": 512,\n    \"temperature\": 0.3\n  }\n}",
+        "options": {}
+      },
+      "id": "a1000002-0000-0000-0000-000000000002",
+      "name": "Gemini: Classify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300],
+      "notes": "呼叫 Gemini 分類，prompt 見 prompts/classification.md"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $json.candidates[0].content.parts[0].text;\nconst parsed = JSON.parse(raw);\nreturn [{ json: { ...parsed, original: $('Gmail Trigger').item.json } }];"
+      },
+      "id": "a1000003-0000-0000-0000-000000000003",
+      "name": "Parse JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 300],
+      "notes": "把 Gemini 回的 text 解析成 JSON 物件"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.category }}", "rightValue": "客訴", "operator": { "type": "string", "operation": "equals" } }] }, "outputKey": "complaint" },
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.category }}", "rightValue": "詢問", "operator": { "type": "string", "operation": "equals" } }] }, "outputKey": "inquiry" },
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.category }}", "rightValue": "業務", "operator": { "type": "string", "operation": "equals" } }] }, "outputKey": "business" },
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.category }}", "rightValue": "垃圾信", "operator": { "type": "string", "operation": "equals" } }] }, "outputKey": "spam" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1000004-0000-0000-0000-000000000004",
+      "name": "Switch by Category",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [940, 300],
+      "notes": "依分類結果分流到不同回覆生成節點"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={{$env.GEMINI_API_KEY}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"system_instruction\": \"你是客服經理，回覆客訴信。原則：\\n1. 先真誠道歉（不要找藉口）\\n2. 表達同理心\\n3. 提出具體補救方案（退款/補寄/折扣）\\n4. 留下聯絡資訊方便後續追蹤\\n5. 語氣專業但帶溫度，使用繁體中文\\n6. 200 字以內\\n只回覆 JSON：{\\\"subject\\\":\\\"Re: ...\\\",\\\"body\\\":\\\"...\\\"}\",\n  \"contents\": [\n    {\n      \"role\": \"user\",\n      \"parts\": [{\n        \"text\": \"原信主旨：{{ $json.original.subject }}\\n內文：{{ $json.original.text }}\"\n      }]\n    }\n  ],\n  \"generationConfig\": {\n    \"maxOutputTokens\": 1024,\n    \"temperature\": 0.7\n  }\n}",
+        "options": {}
+      },
+      "id": "a1000005-0000-0000-0000-000000000005",
+      "name": "Gemini: Complaint Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1200, 120]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={{$env.GEMINI_API_KEY}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"system_instruction\": \"你是客服專員回覆詢問。原則：\\n1. 直接回答問題，不要廢話開場\\n2. 若資訊不足，明確列出需要什麼補充資訊\\n3. 條列清楚、易讀\\n4. 結尾附上『還有其他問題歡迎再問』\\n5. 繁體中文、150 字以內\\n若涉及庫存/價格，加上 [需人工確認] 提醒。\\n只回 JSON：{\\\"subject\\\":\\\"\\\",\\\"body\\\":\\\"\\\"}\",\n  \"contents\": [\n    {\n      \"role\": \"user\",\n      \"parts\": [{\n        \"text\": \"原信主旨：{{ $json.original.subject }}\\n內文：{{ $json.original.text }}\"\n      }]\n    }\n  ],\n  \"generationConfig\": {\n    \"maxOutputTokens\": 1024,\n    \"temperature\": 0.5\n  }\n}",
+        "options": {}
+      },
+      "id": "a1000006-0000-0000-0000-000000000006",
+      "name": "Gemini: Inquiry Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1200, 280]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={{$env.GEMINI_API_KEY}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"system_instruction\": \"你是業務助理回覆商業合作。原則：\\n1. 表達感謝與興趣\\n2. 詢問關鍵資訊（合作形式、時程、預算、窗口）\\n3. 禮貌但專業，不過度熱情\\n4. 主動提議下一步（線上會議、資料交換）\\n5. 繁體中文、150 字以內\\n只回 JSON：{\\\"subject\\\":\\\"\\\",\\\"body\\\":\\\"\\\"}\",\n  \"contents\": [\n    {\n      \"role\": \"user\",\n      \"parts\": [{\n        \"text\": \"原信主旨：{{ $json.original.subject }}\\n內文：{{ $json.original.text }}\"\n      }]\n    }\n  ],\n  \"generationConfig\": {\n    \"maxOutputTokens\": 1024,\n    \"temperature\": 0.7\n  }\n}",
+        "options": {}
+      },
+      "id": "a1000007-0000-0000-0000-000000000007",
+      "name": "Gemini: Business Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1200, 440]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Emails",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $now }}",
+            "from": "={{ $('Gmail Trigger').item.json.from.value[0].address }}",
+            "subject": "={{ $('Gmail Trigger').item.json.subject }}",
+            "category": "={{ $('Parse JSON').item.json.category }}",
+            "priority": "={{ $('Parse JSON').item.json.priority }}",
+            "summary": "={{ $('Parse JSON').item.json.summary }}",
+            "draft_reply": "={{ $json.candidates[0].content.parts[0].text }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "a1000008-0000-0000-0000-000000000008",
+      "name": "Log to Google Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1460, 280],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_SHEETS_CRED_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $('Parse JSON').item.json.priority }}",
+              "rightValue": "高",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "a1000009-0000-0000-0000-000000000009",
+      "name": "If High Priority",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1720, 280]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "REPLACE_WITH_YOUR_SLACK_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \"🚨 高優先 Email\\n來自：{{ $('Gmail Trigger').item.json.from.value[0].address }}\\n類型：{{ $('Parse JSON').item.json.category }}\\n摘要：{{ $('Parse JSON').item.json.summary }}\"\n}",
+        "options": {}
+      },
+      "id": "a100000a-0000-0000-0000-00000000000a",
+      "name": "Slack Notify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1980, 200]
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": { "main": [[{ "node": "Gemini: Classify", "type": "main", "index": 0 }]] },
+    "Gemini: Classify": { "main": [[{ "node": "Parse JSON", "type": "main", "index": 0 }]] },
+    "Parse JSON": { "main": [[{ "node": "Switch by Category", "type": "main", "index": 0 }]] },
+    "Switch by Category": {
+      "main": [
+        [{ "node": "Gemini: Complaint Reply", "type": "main", "index": 0 }],
+        [{ "node": "Gemini: Inquiry Reply", "type": "main", "index": 0 }],
+        [{ "node": "Gemini: Business Reply", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Gemini: Complaint Reply": { "main": [[{ "node": "Log to Google Sheet", "type": "main", "index": 0 }]] },
+    "Gemini: Inquiry Reply": { "main": [[{ "node": "Log to Google Sheet", "type": "main", "index": 0 }]] },
+    "Gemini: Business Reply": { "main": [[{ "node": "Log to Google Sheet", "type": "main", "index": 0 }]] },
+    "Log to Google Sheet": { "main": [[{ "node": "If High Priority", "type": "main", "index": 0 }]] },
+    "If High Priority": { "main": [[{ "node": "Slack Notify", "type": "main", "index": 0 }], []] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "versionId": "1",
+  "meta": { "templateCredsSetupCompleted": false },
+  "id": "smart-email-assistant-gemini",
+  "tags": ["ai", "portfolio", "email", "gemini", "free"]
+}
